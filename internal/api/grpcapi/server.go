@@ -35,7 +35,7 @@ func (s *Server) GetPlayer(ctx context.Context, req *engagepulsev1.GetPlayerRequ
 		return nil, status.Error(codes.NotFound, "player not found")
 	}
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "lookup failed: %v", err)
+		return nil, status.Error(codes.Internal, "lookup failed")
 	}
 	return &engagepulsev1.GetPlayerResponse{
 		TenantId:      snap.TenantID,

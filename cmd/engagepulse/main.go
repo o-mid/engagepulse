@@ -25,6 +25,10 @@ func run() error {
 	migrateOnly := flag.Bool("migrate-only", false, "apply migrations and exit")
 	flag.Parse()
 
+	if err := config.LoadDotEnv(".env"); err != nil {
+		return err
+	}
+
 	cfg, err := config.Load()
 	if err != nil {
 		return err
