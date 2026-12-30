@@ -27,6 +27,23 @@ func (s *Store) GetPlayerStateTx(ctx context.Context, tx pgx.Tx, tenantID, playe
 	return getPlayerState(ctx, tx, tenantID, playerID)
 }
 
+// GetPlayerStateForUpdateTx locks the player row for the rest of the transaction.
+func (s *Store) GetPlayerStateForUpdateTx(ctx context.Context, tx pgx.Tx, tenantID, playerID string) (PlayerState, error) {
+	var st PlayerState
+	err := tx.QueryRow(ctx, `
+		SELECT tenant_id, player_id, score, vip_tier, offer_tags, integrity_flag, updated_at
+		FROM player_state
+		WHERE tenant_id=$1 AND player_id=$2
+		FOR UPDATE
+	`, tenantID, playerID).Scan(
+		&st.TenantID, &st.PlayerID, &st.Score, &st.VIPTier, &st.OfferTags, &st.IntegrityFlag, &st.UpdatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return PlayerState{}, ErrNotFound
+	}
+	return st, err
+}
+
 func getPlayerState(ctx context.Context, q querier, tenantID, playerID string) (PlayerState, error) {
 	var st PlayerState
 	err := q.QueryRow(ctx, `

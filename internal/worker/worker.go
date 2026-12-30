@@ -70,8 +70,14 @@ func (w *Worker) Handle(ctx context.Context, evt domain.Event) error {
 			return err
 		}
 
-		// Mark first so a partial failure rolls back with the rest of the write set.
-		err := w.store.MarkProcessedTx(ctx, tx, evt.TenantID, evt.PlayerID, evt.EventID, evt.Type)
+		// Lock the player before reading score/tags so concurrent events serialize.
+		st, err := w.store.GetPlayerStateForUpdateTx(ctx, tx, evt.TenantID, evt.PlayerID)
+		if err != nil {
+			return err
+		}
+
+		// Mark after the lock so a partial failure still rolls back with the write set.
+		err = w.store.MarkProcessedTx(ctx, tx, evt.TenantID, evt.PlayerID, evt.EventID, evt.Type)
 		if errors.Is(err, store.ErrDuplicateEvent) {
 			return store.ErrDuplicateEvent
 		}
@@ -83,11 +89,6 @@ func (w *Worker) Handle(ctx context.Context, evt domain.Event) error {
 		}
 		if w.failInject && strings.HasPrefix(evt.EventID, FailInjectPrefix) {
 			return ErrInjectedFailure
-		}
-
-		st, err := w.store.GetPlayerStateTx(ctx, tx, evt.TenantID, evt.PlayerID)
-		if err != nil {
-			return err
 		}
 
 		recentBets, err := w.store.CountPlayerEventsSinceTx(ctx, tx, evt.TenantID, evt.PlayerID, domain.EventBetPlaced, time.Now().UTC().Add(-1*time.Minute))
