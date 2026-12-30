@@ -29,7 +29,7 @@ loadgen / partner
    v
 POST /v1/events
    - check JSON (`schema_version` omitted or 1; unknown versions 400)
-   - check brand secret (HMAC signature, optional X-Key-Id)
+   - check brand secret (HMAC of timestamp + raw body, optional X-Key-Id)
    - save row in outbox table (response `X-Trace-Id` is the OpenTelemetry trace)
    - reply 202 Accepted
    |
@@ -121,9 +121,10 @@ A second credit for the same event is rejected, so the balance does not jump by 
 **What we do:**
 
 1. Open one Postgres transaction.
-2. Ensure player rows, mark processed, update state, and credit the ledger inside that transaction.
-3. Commit only when all of those steps succeed.
-4. If anything fails, roll back — including the processed mark — so Kafka retries can run the full path again.
+2. Ensure player rows, then lock that player row (`SELECT … FOR UPDATE`) so concurrent events for the same player serialize.
+3. Mark processed, update state, and credit the ledger inside that transaction.
+4. Commit only when all of those steps succeed.
+5. If anything fails, roll back — including the processed mark — so Kafka retries can run the full path again.
 
 Code: `internal/worker/worker.go`, `internal/store` `*Tx` helpers, `internal/ledger.CreditTx`.
 
@@ -141,9 +142,9 @@ Details: [concepts.md](./concepts.md). Code: `internal/rules`.
 
 | Call | How you prove who you are |
 | --- | --- |
-| `POST /v1/events` | Header `X-Signature` (HMAC of the raw body); optional `X-Key-Id` during key rotation |
+| `POST /v1/events` | Headers `X-Timestamp` (unix seconds) and `X-Signature` (HMAC of `timestamp.body`); optional `X-Key-Id` during key rotation. Timestamp must be within 5 minutes. |
 | `POST /v1/hmac/rotate` | Header `X-API-Key`. Overlap window for that brand only. Response has key ids, not secrets. |
-| `POST /v1/tools/{name}` | Header `X-API-Key`; `ingest` also `X-Signature` of the event body |
+| `POST /v1/tools/{name}` | Header `X-API-Key`; `ingest` also `X-Timestamp` and `X-Signature` of the event body |
 | `GET /v1/players/{id}` | Header `X-API-Key` |
 | `GET /v1/dlq` | Header `X-API-Key`; last N dead letters for that brand |
 | gRPC `GetPlayer` | metadata `x-api-key` |

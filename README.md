@@ -1,19 +1,12 @@
 # EngagePulse
 
-Small Go backend for **casino / sports brands**.
+EngagePulse is a multi-tenant Go backend for two demo brands. Partners POST signed player events (`deposit`, `bet_placed`, `session_heartbeat`). The service accepts each event once, publishes it through an outbox to Kafka, then updates VIP score, a welcome credit of 100, and a velocity flag. HTTP and gRPC reads are scoped to the caller's API key.
 
-Other systems send player actions (deposit, bet). EngagePulse updates that player’s VIP status, welcome bonus, and warning flags, and may add a reward balance of **100** once.
-
-## Live console
-
-**Try it:** [engagepulse-topaz.vercel.app](https://engagepulse-topaz.vercel.app) — open Pulse Arena and click **Ignite live demo**.
-
-Ignite needs the Go API online (Postgres + a Kafka-compatible broker). The public demo API is already hosted: `https://api-production-2ef9b.up.railway.app` (Postgres + Apache Kafka on Railway; local Compose still uses Redpanda). If the API is down, the console shows a clear offline banner and links to the [Arena demo mp4](https://github.com/o-mid/engagepulse/releases/download/v0.3.0/engagepulse-web-arena-v0.3.0.mp4).
+The credit path has no LLM. `make rulepatch` and `make shadow` are advisory CLIs and do not write balances.
 
 ## Quick start
 
-Use the app on your machine. Start only Postgres + Redpanda in Docker.
-The app listens on `127.0.0.1` by default (avoids `localhost` → IPv6 confusion).
+Needs Go 1.22+, Docker Compose, `make`, `curl`, and `grep`.
 
 ```bash
 cp .env.example .env
@@ -22,122 +15,107 @@ make migrate
 make run
 ```
 
-In another terminal:
+`make run` loads `.env` when the file is present. The API listens on `127.0.0.1:8080`. In another terminal:
 
 ```bash
 make demo
 ```
 
-`make demo` explains each step, sends traffic for two brands, then prints both player results.
+`make demo` signs traffic for `acme-casino` and `nova-sports`, waits until the outbox drains, then prints both player snapshots. A successful run shows Acme with `welcome_bonus`, VIP `silver` or `gold`, and `balance: 100`, and Nova with `welcome_bonus`, `integrity_flag: velocity`, and `balance: 100`.
 
-> If the Compose **app image** fails to build (module download blocked in Docker), that is fine. Local `make run` is the normal path.
+If the Compose app image cannot download modules, keep using local `make run`. That is the path above.
 
-## Demo video
+## Architecture
 
-**Latest release `v0.3.0` — web console (Pulse Arena):**
-
-| Clip | What you see |
-| --- | --- |
-| [Arena guided demo (mp4)](https://github.com/o-mid/engagepulse/releases/download/v0.3.0/engagepulse-web-arena-v0.3.0.mp4) | Ignite → Acme VIP + Nova velocity payoff |
-| [Architecture live (mp4)](https://github.com/o-mid/engagepulse/releases/download/v0.3.0/engagepulse-web-architecture-v0.3.0.mp4) | Event-path diagram + live metrics poll |
-| [Full tour (mp4)](https://github.com/o-mid/engagepulse/releases/download/v0.3.0/engagepulse-web-tour-v0.3.0.mp4) | Arena run then Architecture page |
-| [Arena preview (gif)](https://github.com/o-mid/engagepulse/releases/download/v0.3.0/engagepulse-web-arena-v0.3.0.gif) | Short silent preview |
-
-Posters: [arena](https://github.com/o-mid/engagepulse/releases/download/v0.3.0/engagepulse-web-arena-v0.3.0.jpg) · [architecture](https://github.com/o-mid/engagepulse/releases/download/v0.3.0/engagepulse-web-architecture-v0.3.0.jpg)
-
-**CLI demo** (still on `v0.2.1`):
-
-- Video: [engagepulse-demo-v0.2.1.mp4](https://github.com/o-mid/engagepulse/releases/download/v0.2.1/engagepulse-demo-v0.2.1.mp4)
-- Text recording: [engagepulse-demo-v0.2.1.cast](https://github.com/o-mid/engagepulse/releases/download/v0.2.1/engagepulse-demo-v0.2.1.cast)  
-  (`asciinema play engagepulse-demo-v0.2.1.cast`)
-
-Run the CLI demo yourself:
-
-```bash
-docker compose up -d postgres redpanda
-make migrate
-make run
-# other terminal:
-make demo
+```text
+partner / loadgen / web BFF
+        |
+        v
+POST /v1/events
+  - JSON schema_version omitted or 1
+  - X-Timestamp within 5 minutes
+  - X-Signature = HMAC-SHA256(secret, timestamp + "." + raw body)
+  - optional X-Key-Id during rotation overlap
+  - insert outbox row, reply 202 + X-Trace-Id
+        |
+        v
+outbox publisher --> Kafka player.events
+        |
+        v
+worker, one Postgres transaction:
+  lock player row
+  mark event_id
+  welcome --> VIP --> velocity
+  credit ledger once per (tenant_id, event_id)
+        |
+        v
+GET /v1/players/{id}   or   gRPC GetPlayer
+  X-API-Key / x-api-key selects the tenant
 ```
 
-## What the demo brands show
+Same `event_id` for one brand is accepted again as a retry and does not enqueue a second row. The worker skips a duplicate mark. The ledger unique key blocks a second welcome credit for that event.
 
-| Brand | Meant to show | Look for |
-| --- | --- | --- |
-| `acme-casino` | Welcome bonus + VIP going up | `welcome_bonus`, VIP `silver` or `gold`, `balance: 100` |
-| `nova-sports` | Betting too fast | `welcome_bonus`, `integrity_flag: velocity`, `balance: 100` |
+Failed handler attempts retry up to 3 times, then land on `player.events.dlq`. Offset commit happens only after the DLQ write. Redrive is a new signed POST of the same `event_id`.
 
-`make replay` is the contract for those two brands: it applies `testdata/replay/` through the worker and fails if the player JSON drifts. `make replay-kafka` applies the same packs through signed ingest, outbox, Kafka, and the consumer, and still credits once on a second run. `make demo` is the guided tour of the same outcomes against a running API.
+More detail: [docs/architecture.md](docs/architecture.md), [docs/concepts.md](docs/concepts.md).
 
-`make rulepatch` prints an advisory diff for a request like `raise velocity threshold` and re-runs replay before/after. It does not write `internal/rules`. Copy the diff yourself if you want it. CI uses the mock proposer; `PROPOSER=openai` without `OPENAI_API_KEY` errors instead of falling back to mock.
+## Known limits
 
-`make shadow` scores recorded replay bursts against the velocity rule and prints a disagreement board (`pack`, `rule`, `model`, `agree`). Mock is the default: flag when the pack has at least `VelocityBetLimit` bets. The 1-minute rule can disagree (see `testdata/replay/sparse-bets/`). Shadow does not credit or set VIP. CI uses the mock scorer; `SHADOW_SCORER=openai` without `OPENAI_API_KEY` errors instead of falling back to mock.
+- Two seeded demo tenants, not a tenant-provisioning API.
+- Reward `balance` is demo points, not money.
+- One process runs HTTP, gRPC, outbox publisher, and Kafka consumer.
+- HMAC secrets and API keys are stored in Postgres as seeded demo values.
+- DLQ redrive is a human signed ingest, not an automatic replay.
+- `FAIL_INJECT` and `make soak` are local-only. Soak refuses Railway URLs.
+- Hosted UI: [engagepulse-topaz.vercel.app](https://engagepulse-topaz.vercel.app). Hosted API is a separate deploy; local Compose still uses Redpanda.
+- Tag `v0.3.0` recordings predate later reliability work on `develop`.
 
-## Plain map of ideas → code
+## Live console
 
-| Idea | Where |
-| --- | --- |
-| Words like VIP / welcome / velocity | [docs/concepts.md](docs/concepts.md) |
-| How messages move through the app | [docs/architecture.md](docs/architecture.md) |
-| Two brands, separate data | `migrations/`, `internal/store` |
-| Signed event intake | `internal/ingest`, `POST /v1/events` |
-| Save first, send to stream later | `internal/store/outbox.go`, `internal/outbox` |
-| Message stream + failed-message topic | `internal/kafka` |
-| Worker mark + state + credit in one DB tx | `internal/worker`, `internal/store`, `internal/ledger` |
-| The three rules | `internal/rules` |
-| Advisory rule patch | `cmd/rulepatch`, `internal/rulepatch` |
-| Shadow flag vs velocity | `cmd/shadow`, `internal/shadow` |
-| Bonus credit without double-pay | `internal/ledger` |
-| Read player over HTTP / gRPC | `internal/api/httpapi`, `internal/api/grpcapi` |
-| HMAC / API-key / tenant isolation tests | `internal/api/httpapi/security_test.go` |
+Open Pulse Arena and click **Ignite live demo**. Ignite needs the Go API, Postgres, and Kafka. If the API is down, the console shows an offline banner and links the [Arena demo mp4](https://github.com/o-mid/engagepulse/releases/download/v0.3.0/engagepulse-web-arena-v0.3.0.mp4).
 
-## HTTP / gRPC surfaces
-
-| What | Path |
-| --- | --- |
-| Send event | `POST /v1/events` (header `X-Signature`, optional `X-Key-Id`; `schema_version` omitted or `1`; response `X-Trace-Id`) |
-| Rotate HMAC | `POST /v1/hmac/rotate` (header `X-API-Key`; overlap for that brand only) |
-| Read player | `GET /v1/players/{id}` (header `X-API-Key`) |
-| List dead letters | `GET /v1/dlq` (header `X-API-Key`) |
-| Tool call | `POST /v1/tools/{name}` (header `X-API-Key`; `ingest` also `X-Signature`) |
-| Read player (gRPC) | `GetPlayer` (metadata `x-api-key`) |
-| Live | `GET /livez` (process up; `/healthz` is the same) |
-| Ready | `GET /readyz` (Postgres ping + Kafka dial; 503 if either is down) |
-| Counters | `GET /metrics` |
-
-## Make targets
-
-| Command | What it does |
-| --- | --- |
-| `make up` | Start Postgres + Redpanda |
-| `make migrate` | Create / update tables (+ seed brands) |
-| `make loadgen` | Send signed events |
-| `make soak` | Local only: unique first deposits plus duplicate deliveries; credits Δ equals unique ids, each balance 100. Do not point at Railway. |
-| `make demo` | Guided end-to-end run |
-| `make replay` | Replay pack vs expected player JSON (needs `DATABASE_URL`) |
-| `make replay-kafka` | Same packs through ingest → outbox → Kafka → consumer (needs Kafka) |
-| `make rulepatch` | Print an advisory rule diff and replay traces (not applied) |
-| `make shadow` | Print shadow vs velocity disagreement board (no credits) |
-| `make test` | Tests (set `DATABASE_URL` for DB tests) |
-
-## Web console
-
-Creative dual-tenant arena UI in `web/` — Next.js BFF over the live Go API.
-
-**Hosted:** [engagepulse-topaz.vercel.app](https://engagepulse-topaz.vercel.app) (points at the Railway API above).
-
-**Local UI** (API already up via `make run`):
+Local UI, with the API already running:
 
 ```bash
 cd web && npm install && npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) and click **Ignite live demo**.
+See [web/README.md](web/README.md).
 
-See [web/README.md](web/README.md) for pages, env vars, and hosting notes.
+## HTTP / gRPC
 
-CI runs `gofmt`, `go vet`, `golangci-lint`, `go test ./... -p 1`, `make replay`, and `make replay-kafka` on `main` / `develop`.
+| What | Path |
+| --- | --- |
+| Send event | `POST /v1/events` (`X-Timestamp`, `X-Signature`, optional `X-Key-Id`; body max 1 MiB; ids max 128 bytes) |
+| Rotate HMAC | `POST /v1/hmac/rotate` (`X-API-Key`; overlap for that brand only) |
+| Read player | `GET /v1/players/{id}` (`X-API-Key`) |
+| List dead letters | `GET /v1/dlq` (`X-API-Key`) |
+| Tool call | `POST /v1/tools/{name}` (`X-API-Key`; `ingest` also timestamp + signature) |
+| Read player (gRPC) | `GetPlayer` (metadata `x-api-key`) |
+| Live | `GET /livez` (`/healthz` is the same) |
+| Ready | `GET /readyz` (Postgres ping + Kafka dial) |
+| Counters | `GET /metrics` |
+
+Unknown brand, bad signature, missing timestamp, and stale timestamp all return 401. A player id that belongs to the other brand returns 404.
+
+## Make targets
+
+| Command | What it does |
+| --- | --- |
+| `make up` | Start Compose services |
+| `make migrate` | Apply tables and seed brands |
+| `make loadgen` | Send signed events |
+| `make soak` | Local credit-once check with duplicate deliveries |
+| `make demo` | Guided end-to-end run |
+| `make replay` | Replay packs vs expected player JSON (`DATABASE_URL`) |
+| `make replay-kafka` | Same packs through ingest, outbox, Kafka, consumer |
+| `make rulepatch` | Advisory rule diff; does not write `internal/rules` |
+| `make shadow` | Shadow vs velocity board; no credits |
+| `make test` | `go test ./... -p 1` (set `DATABASE_URL` for DB tests) |
+
+`make replay` is the contract for the two demo brands in `testdata/replay/`. `make replay-kafka` sends those packs through signed ingest and still credits once on a second run.
+
+CI on `main` / `develop` runs `gofmt`, `go vet`, `golangci-lint`, `go test ./... -p 1`, `make replay`, and `make replay-kafka`.
 
 ## Docs
 
@@ -145,3 +123,7 @@ CI runs `gofmt`, `go vet`, `golangci-lint`, `go test ./... -p 1`, `make replay`,
 - [How it is built](docs/architecture.md)
 - [Allowlisted tools](docs/tools.md)
 - [Web console](web/README.md)
+
+## Demo recordings
+
+Release `v0.3.0` web clips: [Arena](https://github.com/o-mid/engagepulse/releases/download/v0.3.0/engagepulse-web-arena-v0.3.0.mp4), [architecture](https://github.com/o-mid/engagepulse/releases/download/v0.3.0/engagepulse-web-architecture-v0.3.0.mp4), [tour](https://github.com/o-mid/engagepulse/releases/download/v0.3.0/engagepulse-web-tour-v0.3.0.mp4). CLI demo remains on `v0.2.1`.
