@@ -7,14 +7,16 @@ import (
 	"github.com/o-mid/engagepulse/internal/domain"
 )
 
+const MaxIDLength = 128
+
 func ValidateEvent(evt domain.Event) error {
-	if err := requireNonEmpty("event_id", evt.EventID); err != nil {
+	if err := requireID("event_id", evt.EventID); err != nil {
 		return err
 	}
-	if err := requireNonEmpty("tenant_id", evt.TenantID); err != nil {
+	if err := requireID("tenant_id", evt.TenantID); err != nil {
 		return err
 	}
-	if err := requireNonEmpty("player_id", evt.PlayerID); err != nil {
+	if err := requireID("player_id", evt.PlayerID); err != nil {
 		return err
 	}
 	switch evt.Type {
@@ -33,9 +35,12 @@ func ValidateEvent(evt domain.Event) error {
 	return nil
 }
 
-func requireNonEmpty(field, value string) error {
+func requireID(field, value string) error {
 	if strings.TrimSpace(value) == "" {
 		return fmt.Errorf("%s is required", field)
+	}
+	if len(value) > MaxIDLength {
+		return fmt.Errorf("%s is too long", field)
 	}
 	return nil
 }

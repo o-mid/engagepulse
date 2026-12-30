@@ -3,7 +3,6 @@ package httpapi
 import (
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 
 	"github.com/o-mid/engagepulse/internal/metrics"
@@ -17,9 +16,9 @@ func (s *Server) handleTool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	body, err := readBody(w, r)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "read body failed")
+		writeBodyError(w, err)
 		return
 	}
 

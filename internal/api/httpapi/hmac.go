@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -32,13 +33,27 @@ func (s *Server) handleRotateHMAC(w http.ResponseWriter, r *http.Request) {
 		Secret         string `json:"secret"`
 		OverlapSeconds int    `json:"overlap_seconds"`
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
 	err := json.NewDecoder(r.Body).Decode(&req)
 	if err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			writeError(w, http.StatusRequestEntityTooLarge, "request body too large")
+			return
+		}
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	if strings.TrimSpace(req.Secret) == "" {
 		writeError(w, http.StatusBadRequest, "secret required")
+		return
+	}
+	if len(req.Secret) > 256 {
+		writeError(w, http.StatusBadRequest, "secret is too long")
+		return
+	}
+	if req.OverlapSeconds < 0 || req.OverlapSeconds > 86400 {
+		writeError(w, http.StatusBadRequest, "overlap_seconds out of range")
 		return
 	}
 	overlap := time.Duration(req.OverlapSeconds) * time.Second
