@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"time"
 
 	"github.com/o-mid/engagepulse/internal/api/httpapi"
@@ -133,10 +132,7 @@ func postSignedEvent(ctx context.Context, baseURL string, tenant store.Tenant, e
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Signature", ingest.Sign(tenant.HMACSecret, body))
-	if strings.TrimSpace(tenant.HMACKeyID) != "" {
-		req.Header.Set(ingest.HeaderKeyID, tenant.HMACKeyID)
-	}
+	ingest.ApplySignature(req.Header, tenant.HMACSecret, tenant.HMACKeyID, body, time.Now())
 	var resp *http.Response
 	resp, err = http.DefaultClient.Do(req)
 	if err != nil {

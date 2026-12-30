@@ -132,9 +132,10 @@ func (s *Server) acceptSignedEvent(w http.ResponseWriter, r *http.Request, body 
 		writeError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
-	// Verify against the raw body bytes, not a re-marshalled JSON form.
+	// Signature covers timestamp + raw body so a captured request expires.
 	keyID := r.Header.Get(ingest.HeaderKeyID)
-	if err = ingest.VerifyKeys(tenantHMACKeys(tenant, time.Now().UTC()), keyID, sig, body); err != nil {
+	timestamp := r.Header.Get(ingest.HeaderTimestamp)
+	if err = ingest.VerifyRequestKeys(tenantHMACKeys(tenant, time.Now().UTC()), keyID, timestamp, sig, body, time.Now().UTC()); err != nil {
 		writeError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}

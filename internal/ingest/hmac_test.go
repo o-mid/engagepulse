@@ -1,6 +1,9 @@
 package ingest
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestSignAndVerify(t *testing.T) {
 	body := []byte(`{"event_id":"e1"}`)
@@ -10,6 +13,29 @@ func TestSignAndVerify(t *testing.T) {
 	}
 	if err := Verify("wrong", sig, body); err == nil {
 		t.Fatal("expected invalid signature")
+	}
+}
+
+func TestVerifyRequestRejectsStaleAndMissingTimestamp(t *testing.T) {
+	body := []byte(`{"event_id":"e1"}`)
+	now := time.Unix(1_700_000_000, 0).UTC()
+	fresh := "1700000000"
+	sig := SignRequest("secret", fresh, body)
+	keys := []Key{{ID: "v1", Secret: "secret"}}
+
+	if err := VerifyRequestKeys(keys, "v1", fresh, sig, body, now); err != nil {
+		t.Fatalf("fresh request: %v", err)
+	}
+	if err := VerifyRequestKeys(keys, "v1", "", sig, body, now); err == nil {
+		t.Fatal("missing timestamp must fail")
+	}
+	stale := "1699990000"
+	staleSig := SignRequest("secret", stale, body)
+	if err := VerifyRequestKeys(keys, "v1", stale, staleSig, body, now); err == nil {
+		t.Fatal("stale timestamp must fail")
+	}
+	if err := VerifyRequestKeys(keys, "v1", fresh, Sign("secret", body), body, now); err == nil {
+		t.Fatal("body-only signature must fail once timestamp is required")
 	}
 }
 

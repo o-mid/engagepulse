@@ -211,7 +211,7 @@ func postSignedEvent(t *testing.T, base, secret string, evt domain.Event) int {
 		t.Fatalf("request: %v", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Signature", ingest.Sign(secret, body))
+	ingest.ApplySignature(req.Header, secret, "", body, time.Now())
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatalf("do: %v", err)
