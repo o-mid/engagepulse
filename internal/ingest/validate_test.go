@@ -32,6 +32,20 @@ func TestValidateEventAcceptsMissingAndV1Schema(t *testing.T) {
 	}
 }
 
+func TestValidateEventRejectsOverlongIDs(t *testing.T) {
+	evt := domain.Event{
+		EventID:    strings.Repeat("e", MaxIDLength+1),
+		TenantID:   "acme-casino",
+		PlayerID:   "p1",
+		Type:       domain.EventDeposit,
+		Amount:     50,
+		OccurredAt: time.Now().UTC(),
+	}
+	if err := ValidateEvent(evt); err == nil {
+		t.Fatal("expected overlong event_id to fail")
+	}
+}
+
 func TestValidateEventRejectsUnknownSchema(t *testing.T) {
 	evt := domain.Event{
 		EventID:       "schema-bad",

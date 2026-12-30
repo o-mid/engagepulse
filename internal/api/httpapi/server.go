@@ -17,6 +17,8 @@ import (
 	"github.com/o-mid/engagepulse/internal/tracing"
 )
 
+const maxBodyBytes = 1 << 20
+
 type EventAccepter interface {
 	EnqueueEvent(ctx context.Context, evt domain.Event) error
 }
@@ -94,12 +96,26 @@ func writeReady(w http.ResponseWriter, status int, errMsg string) {
 }
 
 func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
-	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	body, err := readBody(w, r)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "read body failed")
+		writeBodyError(w, err)
 		return
 	}
 	s.acceptSignedEvent(w, r, body, "")
+}
+
+func readBody(w http.ResponseWriter, r *http.Request) ([]byte, error) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+	return io.ReadAll(r.Body)
+}
+
+func writeBodyError(w http.ResponseWriter, err error) {
+	var maxErr *http.MaxBytesError
+	if errors.As(err, &maxErr) {
+		writeError(w, http.StatusRequestEntityTooLarge, "request body too large")
+		return
+	}
+	writeError(w, http.StatusBadRequest, "read body failed")
 }
 
 func (s *Server) acceptSignedEvent(w http.ResponseWriter, r *http.Request, body []byte, requireTenantID string) {
@@ -132,9 +148,10 @@ func (s *Server) acceptSignedEvent(w http.ResponseWriter, r *http.Request, body 
 		writeError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
-	// Verify against the raw body bytes, not a re-marshalled JSON form.
+	// Signature covers timestamp + raw body so a captured request expires.
 	keyID := r.Header.Get(ingest.HeaderKeyID)
-	if err = ingest.VerifyKeys(tenantHMACKeys(tenant, time.Now().UTC()), keyID, sig, body); err != nil {
+	timestamp := r.Header.Get(ingest.HeaderTimestamp)
+	if err = ingest.VerifyRequestKeys(tenantHMACKeys(tenant, time.Now().UTC()), keyID, timestamp, sig, body, time.Now().UTC()); err != nil {
 		writeError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}

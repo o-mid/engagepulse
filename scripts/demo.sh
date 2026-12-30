@@ -17,7 +17,7 @@ NOVA_SECRET="${NOVA_SECRET:-hmac_nova_dev_secret}"
 metric_value() {
   local name="$1"
   local line
-  line="$(curl -sf "$API_URL/metrics" | rg "^${name} " || true)"
+  line="$(curl -sf "$API_URL/metrics" | grep -E "^${name} " || true)"
   if [[ -z "$line" ]]; then
     echo "0"
     return
@@ -31,12 +31,12 @@ snapshots_ready() {
   acme="$(curl -sf -H "X-API-Key: $ACME_KEY" "$API_URL/v1/players/load-acme-casino-0" || true)"
   nova="$(curl -sf -H "X-API-Key: $NOVA_KEY" "$API_URL/v1/players/load-nova-sports-0" || true)"
   [[ -n "$acme" && -n "$nova" ]] || return 1
-  echo "$acme" | rg -q 'welcome_bonus' || return 1
-  echo "$acme" | rg -q '"balance":100' || return 1
-  echo "$acme" | rg -q '"vip_tier":"(silver|gold)"' || return 1
-  echo "$nova" | rg -q 'welcome_bonus' || return 1
-  echo "$nova" | rg -q '"balance":100' || return 1
-  echo "$nova" | rg -q '"integrity_flag":"velocity"' || return 1
+  echo "$acme" | grep -q 'welcome_bonus' || return 1
+  echo "$acme" | grep -q '"balance":100' || return 1
+  echo "$acme" | grep -Eq '"vip_tier":"(silver|gold)"' || return 1
+  echo "$nova" | grep -q 'welcome_bonus' || return 1
+  echo "$nova" | grep -q '"balance":100' || return 1
+  echo "$nova" | grep -q '"integrity_flag":"velocity"' || return 1
   return 0
 }
 
@@ -158,7 +158,7 @@ echo "==> 7) Selected counters from /metrics"
 echo "    Useful lines: accepted, processed, outbox pending (0 when drained),"
 echo "    bonus credits, rule hits, retries / dlq"
 echo
-curl -sS "$API_URL/metrics" | rg 'engagepulse_(events_ingested|events_processed|ledger_credits|consumer_retries|consumer_dlq)_total|engagepulse_outbox_pending|engagepulse_rule_hits' || true
+curl -sS "$API_URL/metrics" | grep -E 'engagepulse_(events_ingested|events_processed|ledger_credits|consumer_retries|consumer_dlq)_total|engagepulse_outbox_pending|engagepulse_rule_hits' || true
 echo
 
 echo "==> Demo complete"

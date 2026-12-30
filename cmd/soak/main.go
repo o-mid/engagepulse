@@ -119,10 +119,7 @@ func postEvent(client *http.Client, base, secret, keyID string, evt domain.Event
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Signature", ingest.Sign(secret, body))
-	if strings.TrimSpace(keyID) != "" {
-		req.Header.Set(ingest.HeaderKeyID, keyID)
-	}
+	ingest.ApplySignature(req.Header, secret, keyID, body, time.Now())
 	resp, err := client.Do(req)
 	if err != nil {
 		return err

@@ -37,7 +37,7 @@ func TestIngestReturnsTraceID(t *testing.T) {
 		t.Fatalf("request: %v", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Signature", ingest.Sign("hmac_acme_dev_secret", body))
+	ingest.ApplySignature(req.Header, "hmac_acme_dev_secret", "", body, time.Now())
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {

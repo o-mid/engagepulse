@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/o-mid/engagepulse/internal/domain"
@@ -75,10 +74,7 @@ func main() {
 			fail(err)
 		}
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("X-Signature", ingest.Sign(*secret, body))
-		if strings.TrimSpace(*keyID) != "" {
-			req.Header.Set(ingest.HeaderKeyID, *keyID)
-		}
+		ingest.ApplySignature(req.Header, *secret, *keyID, body, time.Now())
 		resp, err := client.Do(req)
 		if err != nil {
 			fail(err)

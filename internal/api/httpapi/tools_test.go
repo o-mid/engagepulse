@@ -31,7 +31,7 @@ func TestToolIngestAccepted(t *testing.T) {
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-API-Key", "ak_acme_dev_001")
-	req.Header.Set("X-Signature", ingest.Sign("hmac_acme_dev_secret", body))
+	ingest.ApplySignature(req.Header, "hmac_acme_dev_secret", "", body, time.Now())
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -107,7 +107,7 @@ func TestToolIngestRejectsCrossTenant(t *testing.T) {
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-API-Key", "ak_nova_dev_001")
-	req.Header.Set("X-Signature", ingest.Sign("hmac_acme_dev_secret", body))
+	ingest.ApplySignature(req.Header, "hmac_acme_dev_secret", "", body, time.Now())
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -207,7 +207,7 @@ func TestToolIngestRejectsBadHMAC(t *testing.T) {
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-API-Key", "ak_acme_dev_001")
-	req.Header.Set("X-Signature", ingest.Sign("wrong-secret", body))
+	ingest.ApplySignature(req.Header, "wrong-secret", "", body, time.Now())
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {

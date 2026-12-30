@@ -95,10 +95,7 @@ func postSigned(t *testing.T, url string, body []byte, secret, keyID string) int
 		t.Fatalf("request: %v", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Signature", ingest.Sign(secret, body))
-	if keyID != "" {
-		req.Header.Set(ingest.HeaderKeyID, keyID)
-	}
+	ingest.ApplySignature(req.Header, secret, keyID, body, time.Now())
 	var resp *http.Response
 	resp, err = http.DefaultClient.Do(req)
 	if err != nil {

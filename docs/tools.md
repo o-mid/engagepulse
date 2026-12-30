@@ -10,7 +10,7 @@ Unknown names return **404** `{"error":"unknown tool"}`.
 
 | Name | Request | What it does |
 | --- | --- | --- |
-| `ingest` | Body is the event JSON used by `POST /v1/events`. Header `X-Signature` is HMAC of that **raw body**. | Same accept path as partner ingest. The API key’s tenant must match `tenant_id`. |
+| `ingest` | Body is the event JSON used by `POST /v1/events`. Headers `X-Timestamp` and `X-Signature` (HMAC of `timestamp.body`). | Same accept path as partner ingest. The API key’s tenant must match `tenant_id`. |
 | `get_player` | `{"player_id":"..."}` | Same snapshot as `GET /v1/players/{id}` for that tenant. |
 | `get_metrics` | empty body or `{}` | JSON subset of process counters (`events_ingested_total`, `outbox_pending`, and the other totals). Not the Prometheus text from `GET /metrics`. |
 

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -30,7 +31,7 @@ func TestIngestRejectsBadHMAC(t *testing.T) {
 		t.Fatalf("request: %v", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Signature", ingest.Sign("wrong-secret", body))
+	ingest.ApplySignature(req.Header, "wrong-secret", "", body, time.Now())
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -53,6 +54,56 @@ func TestIngestRejectsUnknownTenant(t *testing.T) {
 		t.Fatalf("request: %v", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	ingest.ApplySignature(req.Header, "hmac_acme_dev_secret", "", body, time.Now())
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("do: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusUnauthorized {
+		b, _ := io.ReadAll(resp.Body)
+		t.Fatalf("status=%d want 401 body=%s", resp.StatusCode, b)
+	}
+}
+
+func TestIngestRejectsStaleTimestamp(t *testing.T) {
+	st, srv := newSecurityTestServer(t)
+	defer st.Close()
+	defer srv.Close()
+
+	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
+	body := depositBody(t, "acme-casino", "sec-player-stale-"+suffix, "sec-evt-stale-"+suffix)
+	req, err := http.NewRequest(http.MethodPost, srv.URL+"/v1/events", bytes.NewReader(body))
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	ingest.ApplySignature(req.Header, "hmac_acme_dev_secret", "", body, time.Now().Add(-10*time.Minute))
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("do: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusUnauthorized {
+		b, _ := io.ReadAll(resp.Body)
+		t.Fatalf("status=%d want 401 body=%s", resp.StatusCode, b)
+	}
+}
+
+func TestIngestRejectsBodyOnlySignature(t *testing.T) {
+	st, srv := newSecurityTestServer(t)
+	defer st.Close()
+	defer srv.Close()
+
+	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
+	body := depositBody(t, "acme-casino", "sec-player-replay-"+suffix, "sec-evt-replay-"+suffix)
+	req, err := http.NewRequest(http.MethodPost, srv.URL+"/v1/events", bytes.NewReader(body))
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Signature", ingest.Sign("hmac_acme_dev_secret", body))
 
 	resp, err := http.DefaultClient.Do(req)
@@ -63,6 +114,54 @@ func TestIngestRejectsUnknownTenant(t *testing.T) {
 	if resp.StatusCode != http.StatusUnauthorized {
 		b, _ := io.ReadAll(resp.Body)
 		t.Fatalf("status=%d want 401 body=%s", resp.StatusCode, b)
+	}
+}
+
+func TestIngestRejectsOverlongEventID(t *testing.T) {
+	st, srv := newSecurityTestServer(t)
+	defer st.Close()
+	defer srv.Close()
+
+	body := depositBody(t, "acme-casino", "sec-player-long", strings.Repeat("e", ingest.MaxIDLength+1))
+	req, err := http.NewRequest(http.MethodPost, srv.URL+"/v1/events", bytes.NewReader(body))
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	ingest.ApplySignature(req.Header, "hmac_acme_dev_secret", "", body, time.Now())
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("do: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusBadRequest {
+		b, _ := io.ReadAll(resp.Body)
+		t.Fatalf("status=%d want 400 body=%s", resp.StatusCode, b)
+	}
+}
+
+func TestRotateRejectsOversizedBody(t *testing.T) {
+	st, srv := newSecurityTestServer(t)
+	defer st.Close()
+	defer srv.Close()
+
+	payload := []byte(`{"secret":"hmac_acme_rotated","overlap_seconds":1,"pad":"` + strings.Repeat("a", 1<<20) + `"}`)
+	req, err := http.NewRequest(http.MethodPost, srv.URL+"/v1/hmac/rotate", bytes.NewReader(payload))
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-API-Key", "ak_acme_dev_001")
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("do: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusRequestEntityTooLarge {
+		b, _ := io.ReadAll(resp.Body)
+		t.Fatalf("status=%d want 413 body=%s", resp.StatusCode, b)
 	}
 }
 

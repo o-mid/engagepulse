@@ -15,7 +15,7 @@ vet:
 	go vet ./...
 
 test:
-	go test ./...
+	go test ./... -p 1
 
 up:
 	docker compose up -d

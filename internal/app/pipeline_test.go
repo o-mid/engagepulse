@@ -81,7 +81,7 @@ func TestIngestThroughSnapshot(t *testing.T) {
 		t.Fatalf("request: %v", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Signature", ingest.Sign(tenant.HMACSecret, body))
+	ingest.ApplySignature(req.Header, tenant.HMACSecret, "", body, time.Now())
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatalf("ingest: %v", err)
@@ -231,7 +231,7 @@ func TestPoisonSignedEventRetriesThenKafkaDLQ(t *testing.T) {
 		t.Fatalf("request: %v", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Signature", ingest.Sign(tenant.HMACSecret, body))
+	ingest.ApplySignature(req.Header, tenant.HMACSecret, "", body, time.Now())
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatalf("ingest: %v", err)
@@ -457,7 +457,7 @@ func TestDLQInspectThenRedriveCreditOnce(t *testing.T) {
 		t.Fatalf("request: %v", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Signature", ingest.Sign(tenant.HMACSecret, body))
+	ingest.ApplySignature(req.Header, tenant.HMACSecret, "", body, time.Now())
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatalf("redrive: %v", err)
@@ -522,7 +522,7 @@ func TestDLQInspectThenRedriveCreditOnce(t *testing.T) {
 		t.Fatalf("request: %v", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Signature", ingest.Sign(tenant.HMACSecret, body))
+	ingest.ApplySignature(req.Header, tenant.HMACSecret, "", body, time.Now())
 	resp, err = http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatalf("second ingest: %v", err)

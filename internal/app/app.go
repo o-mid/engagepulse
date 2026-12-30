@@ -88,6 +88,10 @@ func (a *App) Run(ctx context.Context) error {
 		Addr:              a.cfg.HTTPAddr,
 		Handler:           api.Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    1 << 16,
 	}
 
 	grpcSrv := grpc.NewServer(grpc.UnaryInterceptor(grpcapi.APIKeyUnaryInterceptor(a.store)))
