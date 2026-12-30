@@ -82,13 +82,23 @@ func (s *Store) RotateHMAC(ctx context.Context, tenantID, newSecret string, over
 	if overlap <= 0 {
 		overlap = time.Hour
 	}
-	cur, err := s.GetTenant(ctx, tenantID)
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return Tenant{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	cur, err := scanTenant(tx.QueryRow(ctx, `
+		SELECT `+tenantHMACCols+`
+		FROM tenants WHERE id=$1
+		FOR UPDATE
+	`, tenantID))
 	if err != nil {
 		return Tenant{}, err
 	}
 	until := time.Now().UTC().Add(overlap)
 	nextID := nextHMACKeyID(cur.HMACKeyID)
-	_, err = s.pool.Exec(ctx, `
+	_, err = tx.Exec(ctx, `
 		UPDATE tenants
 		SET hmac_prev_secret = hmac_secret,
 		    hmac_prev_key_id = hmac_key_id,
@@ -98,6 +108,9 @@ func (s *Store) RotateHMAC(ctx context.Context, tenantID, newSecret string, over
 		WHERE id = $4
 	`, until, newSecret, nextID, tenantID)
 	if err != nil {
+		return Tenant{}, err
+	}
+	if err = tx.Commit(ctx); err != nil {
 		return Tenant{}, err
 	}
 	return s.GetTenant(ctx, tenantID)
